@@ -20,7 +20,7 @@ namespace WeChatFocus
             nextScaleSearch = DateTime.MinValue;
         }
 
-        internal bool TryLocate(IntPtr window, out Rectangle bounds, out Color background)
+        internal bool TryLocate(IntPtr window, bool overlayVisible, out Rectangle bounds, out Color background)
         {
             bounds = Rectangle.Empty;
             background = Color.Empty;
@@ -36,7 +36,7 @@ namespace WeChatFocus
             }
 
             double preferredScale = knownScale > 0 ? knownScale : dpi / 96.0;
-            if (TryReadLayout(frame, preferredScale, out bounds, out background))
+            if (TryReadLayout(frame, preferredScale, overlayVisible && knownScale > 0, out bounds, out background))
             {
                 knownScale = preferredScale;
                 return true;
@@ -49,7 +49,7 @@ namespace WeChatFocus
             nextScaleSearch = now.AddSeconds(1);
             foreach (double scale in ScaleOptions)
             {
-                if (scale != preferredScale && TryReadLayout(frame, scale, out bounds, out background))
+                if (scale != preferredScale && TryReadLayout(frame, scale, false, out bounds, out background))
                 {
                     knownScale = scale;
                     return true;
@@ -58,7 +58,8 @@ namespace WeChatFocus
             return false;
         }
 
-        private static bool TryReadLayout(Native.Rect frame, double scale, out Rectangle bounds, out Color background)
+        private static bool TryReadLayout(Native.Rect frame, double scale, bool overlayVisible,
+            out Rectangle bounds, out Color background)
         {
             bounds = Rectangle.Empty;
             background = Color.Empty;
@@ -79,7 +80,8 @@ namespace WeChatFocus
                     using (var graphics = Graphics.FromImage(sample))
                         graphics.CopyFromScreen(icons.Location, Point.Empty, icons.Size);
 
-                    if (!HasPageMarkers(sample, scale))
+                // The search and mini-program icons may themselves be covered now.
+                if (overlayVisible ? !HasDiscoverCompass(sample, scale) : !HasPageMarkers(sample, scale))
                         return false;
                 }
 
@@ -106,8 +108,8 @@ namespace WeChatFocus
                     if (edge < Px(24, scale) || edge == width)
                         return false;
 
-                    bounds = Rectangle.FromLTRB(left, origin.Y + Px(80, scale), stripX + edge,
-                        origin.Y + Px(176, scale));
+                bounds = Rectangle.FromLTRB(left, origin.Y + Px(80, scale), stripX + edge,
+                    origin.Y + Px(320, scale));
                     return true;
                 }
             }
@@ -120,12 +122,17 @@ namespace WeChatFocus
 
         internal static bool HasPageMarkers(Bitmap sample, double scale)
         {
-            return ColoredPixels(sample, scale, 23, 248, 38, 263,
-                       c => c.G >= 122 && c.G - c.R > 65 && c.G - c.B > 28)
+            return HasDiscoverCompass(sample, scale)
                 && ColoredPixels(sample, scale, 78, 192, 95, 209,
                        c => c.R >= 170 && c.R - c.G > 55 && c.R - c.B > 55)
                 && ColoredPixels(sample, scale, 78, 287, 95, 305,
                        c => c.B >= 160 && c.B - c.R > 46 && c.B - c.G > 42);
+        }
+
+        private static bool HasDiscoverCompass(Bitmap sample, double scale)
+        {
+            return ColoredPixels(sample, scale, 23, 248, 38, 263,
+                c => c.G >= 122 && c.G - c.R > 65 && c.G - c.B > 28);
         }
 
         private static bool ColoredPixels(Bitmap sample, double scale, int left, int top, int right, int bottom,

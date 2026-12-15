@@ -6,6 +6,21 @@ namespace WeChatFocus
 {
     internal static class Native
     {
+        internal const uint ForegroundChanged = 0x0003;
+        internal const uint MoveStarted = 0x000A;
+        internal const uint MoveEnded = 0x000B;
+        internal const uint LocationChanged = 0x800B;
+
+        internal delegate void WindowEvent(IntPtr hook, uint eventType, IntPtr window, int objectId,
+            int childId, uint thread, uint time);
+
+        [DllImport("user32.dll")]
+        internal static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WindowEvent callback,
+            uint processId, uint threadId, uint flags);
+
+        [DllImport("user32.dll")]
+        internal static extern bool UnhookWinEvent(IntPtr hook);
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct Rect { internal int Left, Top, Right, Bottom; }
 

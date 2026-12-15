@@ -6,6 +6,9 @@ namespace WeChatFocus
 {
     internal sealed class Overlay : Form
     {
+        private DiscoverRows visibleRows;
+        private Size regionSize;
+
         internal Overlay()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -27,12 +30,24 @@ namespace WeChatFocus
             }
         }
 
-        internal void UpdateCover(bool enabled, Rectangle bounds, Color fill)
+        internal void UpdateCover(DiscoverRows selected, Rectangle bounds, Color fill)
         {
-            if (!enabled)
+            if (selected != visibleRows || bounds.Size != regionSize)
             {
-                Hide();
-                return;
+                var nextRegion = new Region();
+                nextRegion.MakeEmpty();
+                for (int row = 0; row < 5; row++)
+                {
+                    if ((selected & (DiscoverRows)(1 << row)) != 0)
+                    {
+                        int top = bounds.Height * row / 5;
+                        int bottom = bounds.Height * (row + 1) / 5;
+                        nextRegion.Union(new Rectangle(0, top, bounds.Width, bottom - top));
+                    }
+                }
+                Region = nextRegion;
+                visibleRows = selected;
+                regionSize = bounds.Size;
             }
 
             if (BackColor != fill)

@@ -15,11 +15,13 @@ namespace WeChatFocus
         private readonly ToolStripMenuItem toggle;
         private readonly SettingsWindow settings;
         private readonly EventWaitHandle settingsRequested;
-        private readonly Overlay moments = new Overlay();
-        private readonly Overlay channels = new Overlay();
+        private readonly Overlay overlay = new Overlay();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
         private readonly DiscoverPage discover = new DiscoverPage();
+        private readonly Native.WindowEvent windowEvent;
+        private readonly IntPtr[] windowHooks;
         private IntPtr lastWindow;
+        private IntPtr movingWindow;
         private uint lastProcess;
         private bool isWeChat;
         private bool settingsSaved = true;
@@ -27,11 +29,14 @@ namespace WeChatFocus
         internal FocusApp(Icon icon, EventWaitHandle settingsRequested)
         {
             this.settingsRequested = settingsRequested;
-            settings = new SettingsWindow(icon, ApplySettings);
+            settings = new SettingsWindow(icon, preferences, SaveSettings);
 
             menu.Items.Add("打开设置", null, (sender, args) => ShowSettings());
             toggle = new ToolStripMenuItem("", null, (sender, args) =>
-                ApplySettings(!preferences.Enabled, preferences.Moments, preferences.Channels));
+            {
+                preferences.Enabled = !preferences.Enabled;
+                SaveSettings();
+            });
             menu.Items.Add(toggle);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, (sender, args) => ExitThread());
@@ -40,6 +45,13 @@ namespace WeChatFocus
 
             RefreshControls();
             ShowSettings();
+            windowEvent = OnWindowEvent;
+            windowHooks = new[]
+            {
+                Native.SetWinEventHook(Native.ForegroundChanged, Native.ForegroundChanged, IntPtr.Zero, windowEvent, 0, 0, 0),
+                Native.SetWinEventHook(Native.MoveStarted, Native.MoveEnded, IntPtr.Zero, windowEvent, 0, 0, 0),
+                Native.SetWinEventHook(Native.LocationChanged, Native.LocationChanged, IntPtr.Zero, windowEvent, 0, 0, 0)
+            };
             timer.Tick += Tick;
             timer.Start();
         }
@@ -52,11 +64,8 @@ namespace WeChatFocus
             settings.Activate();
         }
 
-        private void ApplySettings(bool enabled, bool coverMoments, bool coverChannels)
+        private void SaveSettings()
         {
-            preferences.Enabled = enabled;
-            preferences.Moments = coverMoments;
-            preferences.Channels = coverChannels;
             settingsSaved = preferences.TrySave();
             RefreshControls();
             RefreshOverlay();
@@ -78,23 +87,51 @@ namespace WeChatFocus
 
         private void RefreshOverlay()
         {
+            DiscoverRows selected = preferences.SelectedRows;
             Rectangle rows;
             Color background;
             IntPtr window = Native.GetForegroundWindow();
-            if (preferences.Enabled && (preferences.Moments || preferences.Channels)
-                && IsWeChatMainWindow(window) && discover.TryLocate(window, out rows, out background)
+            if (preferences.Enabled && selected != DiscoverRows.None && window != movingWindow
+                && IsWeChatMainWindow(window) && discover.TryLocate(window, overlay.Visible, out rows, out background)
                 && window == Native.GetForegroundWindow())
             {
-                int midpoint = rows.Top + rows.Height / 2;
-                moments.UpdateCover(preferences.Moments,
-                    Rectangle.FromLTRB(rows.Left, rows.Top, rows.Right, midpoint), background);
-                channels.UpdateCover(preferences.Channels,
-                    Rectangle.FromLTRB(rows.Left, midpoint, rows.Right, rows.Bottom), background);
+                overlay.UpdateCover(selected, rows, background);
+                return;
+            }
+            overlay.Hide();
+        }
+
+        private void OnWindowEvent(IntPtr hook, uint type, IntPtr window, int objectId, int childId,
+            uint thread, uint time)
+        {
+            if (type == Native.ForegroundChanged)
+            {
+                if (movingWindow != window)
+                    movingWindow = IntPtr.Zero;
+                overlay.Hide();
+                RefreshOverlay();
                 return;
             }
 
-            moments.Hide();
-            channels.Hide();
+            if (objectId != 0 || childId != 0 || window == IntPtr.Zero || window != Native.GetForegroundWindow())
+                return;
+
+            if (type == Native.MoveStarted && IsWeChatMainWindow(window))
+            {
+                movingWindow = window;
+                overlay.Hide();
+            }
+            else if (type == Native.MoveEnded && movingWindow == window)
+            {
+                movingWindow = IntPtr.Zero;
+                RefreshOverlay();
+            }
+            else if (type == Native.LocationChanged && movingWindow == IntPtr.Zero && IsWeChatMainWindow(window))
+            {
+                // Check again after maximize, restore, or a move outside the mouse drag loop.
+                overlay.Hide();
+                RefreshOverlay();
+            }
         }
 
         private bool IsWeChatMainWindow(IntPtr window)
@@ -133,11 +170,15 @@ namespace WeChatFocus
             if (disposing)
             {
                 timer.Dispose();
+                foreach (IntPtr hook in windowHooks)
+                {
+                    if (hook != IntPtr.Zero)
+                        Native.UnhookWinEvent(hook);
+                }
                 tray.Dispose();
                 menu.Dispose();
                 settings.Dispose();
-                moments.Dispose();
-                channels.Dispose();
+                overlay.Dispose();
             }
             base.Dispose(disposing);
         }
