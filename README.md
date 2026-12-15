@@ -1,16 +1,18 @@
 # WechatFocus
-
-<img src="assets/app-icon.png" alt="WechatFocus 主程序图标" width="300" height="300">
+<p align="center">
+  <img src="assets/app-icon.png" alt="WechatFocus 主程序图标" width="300" height="300">
+</p>
 
 Windows 托盘工具，用来遮住电脑版微信「发现」页的朋友圈、视频号、搜一搜、游戏和小程序入口。五项可以分别开关，也可以一键暂停全部遮挡。
 
 > 我实在没有找到新版微信电脑端如何把发现页的几个按钮遮掉，今天终于想起来要解决这个问题。
->
-> 我也妥协了自己没有专注的意志力，于是将矛头转向破坏我注意力的东西。
+
 
 ## 界面与效果
 
-<img src="assets/界面.png" alt="WechatFocus 设置界面，已开启视频号遮罩" width="320">
+<p align="center">
+  <img src="assets/界面.png" alt="WechatFocus 设置界面，已开启视频号遮罩" width="250">
+</p>
 
 | 遮罩关闭 | 遮罩开启 |
 | --- | --- |
