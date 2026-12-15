@@ -1,6 +1,5 @@
 using System;
 using System.Drawing;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace WeChatFocus
@@ -20,14 +19,10 @@ namespace WeChatFocus
             nextScaleSearch = DateTime.MinValue;
         }
 
-        internal bool TryLocate(IntPtr window, bool overlayVisible, out Rectangle bounds, out Color background)
+        internal bool TryLocate(IntPtr window, Rectangle frame, bool overlayVisible, out Rectangle bounds, out Color background)
         {
             bounds = Rectangle.Empty;
             background = Color.Empty;
-            Native.Rect frame;
-            if (Native.DwmGetWindowAttribute(window, 9, out frame, Marshal.SizeOf(typeof(Native.Rect))) != 0)
-                return false;
-
             uint dpi = Native.GetDpiForWindow(window);
             if (dpi != lastDpi)
             {
@@ -58,12 +53,12 @@ namespace WeChatFocus
             return false;
         }
 
-        private static bool TryReadLayout(Native.Rect frame, double scale, bool overlayVisible,
+        private static bool TryReadLayout(Rectangle frame, double scale, bool overlayVisible,
             out Rectangle bounds, out Color background)
         {
             bounds = Rectangle.Empty;
             background = Color.Empty;
-            var origin = new Point(frame.Left, frame.Top);
+            Point origin = frame.Location;
             if (scale <= 0 || origin.X + Px(176, scale) >= frame.Right || origin.Y + Px(330, scale) >= frame.Bottom)
                 return false;
 
@@ -80,15 +75,17 @@ namespace WeChatFocus
                     using (var graphics = Graphics.FromImage(sample))
                         graphics.CopyFromScreen(icons.Location, Point.Empty, icons.Size);
 
-                // The search and mini-program icons may themselves be covered now.
-                if (overlayVisible ? !HasDiscoverCompass(sample, scale) : !HasPageMarkers(sample, scale))
+                    // The search and mini-program icons may themselves be covered now.
+                    if (overlayVisible ? !HasDiscoverCompass(sample, scale) : !HasPageMarkers(sample, scale))
                         return false;
                 }
 
                 int left = origin.X + Px(61, scale);
                 int stripX = origin.X + Px(150, scale);
                 int stripY = origin.Y + Px(328, scale);
-                int width = Math.Min(Px(300, scale), Math.Min(frame.Right, desktop.Right) - stripX);
+                // Compact layouts have no divider. Sample to the window's inner edge in that case.
+                int right = Math.Min(frame.Right - Px(5, scale), desktop.Right);
+                int width = right - stripX;
                 if (width < Px(40, scale) || !desktop.Contains(new Point(stripX, stripY)))
                     return false;
 
@@ -97,19 +94,12 @@ namespace WeChatFocus
                     using (var graphics = Graphics.FromImage(strip))
                         graphics.CopyFromScreen(stripX, stripY, 0, 0, strip.Size);
 
-                    background = strip.GetPixel(0, 0);
-                    if (Math.Abs(background.R - background.B) > 12 || Math.Abs(background.R - background.G) > 12)
+                    int menuWidth;
+                    if (!TryMeasureMenu(strip, Px(24, scale), out menuWidth, out background))
                         return false;
 
-                    int edge = 0;
-                    while (edge < width && Difference(strip.GetPixel(edge, 0), background) < 6)
-                        edge++;
-
-                    if (edge < Px(24, scale) || edge == width)
-                        return false;
-
-                bounds = Rectangle.FromLTRB(left, origin.Y + Px(80, scale), stripX + edge,
-                    origin.Y + Px(320, scale));
+                    bounds = Rectangle.FromLTRB(left, origin.Y + Px(80, scale), stripX + menuWidth,
+                        origin.Y + Px(320, scale));
                     return true;
                 }
             }
@@ -118,6 +108,19 @@ namespace WeChatFocus
                 // The screen may have become unavailable while switching desktops or monitors.
                 return false;
             }
+        }
+
+        internal static bool TryMeasureMenu(Bitmap strip, int minimumWidth, out int menuWidth, out Color background)
+        {
+            background = strip.GetPixel(0, 0);
+            menuWidth = 0;
+            if (Math.Abs(background.R - background.B) > 12 || Math.Abs(background.R - background.G) > 12)
+                return false;
+
+            while (menuWidth < strip.Width && Difference(strip.GetPixel(menuWidth, 0), background) < 6)
+                menuWidth++;
+
+            return menuWidth >= minimumWidth;
         }
 
         internal static bool HasPageMarkers(Bitmap sample, double scale)

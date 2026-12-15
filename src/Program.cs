@@ -7,6 +7,7 @@ namespace WeChatFocus
 {
     internal static class Program
     {
+        internal const string AppName = "WechatFocus";
         private const string InstanceName = @"Local\WeChatFocus-MomentsChannels";
         private const string ShowSettingsEvent = @"Local\WeChatFocus-ShowSettings";
 
@@ -26,13 +27,14 @@ namespace WeChatFocus
                 {
                     // The original prototype shares the mutex but does not listen for this event.
                     if (createdEvent)
-                        MessageBox.Show("请先在系统托盘退出正在运行的微信专注遮罩。", "微信专注");
+                        MessageBox.Show("请先在系统托盘退出正在运行的旧版。", AppName);
                     else
                         settingsRequested.Set();
                     return;
                 }
 
-                using (Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? (Icon)SystemIcons.Application.Clone())
+                using (var iconStream = typeof(Program).Assembly.GetManifestResourceStream("WechatFocus.App.ico"))
+                using (var icon = new Icon(iconStream))
                 using (var app = new FocusApp(icon, settingsRequested))
                     Application.Run(app);
             }

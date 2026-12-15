@@ -15,13 +15,18 @@ namespace WeChatFocus
         private readonly ToolStripMenuItem toggle;
         private readonly SettingsWindow settings;
         private readonly EventWaitHandle settingsRequested;
-        private readonly Overlay overlay = new Overlay();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
         private readonly DiscoverPage discover = new DiscoverPage();
         private readonly Native.WindowEvent windowEvent;
         private readonly IntPtr[] windowHooks;
+        private Overlay overlay;
         private IntPtr lastWindow;
         private IntPtr movingWindow;
+        private IntPtr recognitionWindow;
+        private IntPtr confirmedWindow;
+        private Rectangle confirmedFrame;
+        private Rectangle confirmedRows;
+        private Color confirmedBackground;
         private uint lastProcess;
         private bool isWeChat;
         private bool settingsSaved = true;
@@ -74,7 +79,7 @@ namespace WeChatFocus
         private void RefreshControls()
         {
             toggle.Text = preferences.Enabled ? "暂停遮罩" : "恢复遮罩";
-            tray.Text = "微信专注" + (preferences.Enabled ? "" : "（已暂停）");
+            tray.Text = Program.AppName + (preferences.Enabled ? "" : "（已暂停）");
             settings.RefreshValues(preferences, settingsSaved);
         }
 
@@ -88,17 +93,78 @@ namespace WeChatFocus
         private void RefreshOverlay()
         {
             DiscoverRows selected = preferences.SelectedRows;
-            Rectangle rows;
-            Color background;
-            IntPtr window = Native.GetForegroundWindow();
-            if (preferences.Enabled && selected != DiscoverRows.None && window != movingWindow
-                && IsWeChatMainWindow(window) && discover.TryLocate(window, overlay.Visible, out rows, out background)
-                && window == Native.GetForegroundWindow())
+            IntPtr foreground = Native.GetForegroundWindow();
+            if (!preferences.Enabled || selected == DiscoverRows.None)
             {
-                overlay.UpdateCover(selected, rows, background);
+                if (foreground == confirmedWindow)
+                    confirmedWindow = IntPtr.Zero;
+                if (overlay != null)
+                    overlay.HideCover();
                 return;
             }
-            overlay.Hide();
+
+            if (foreground != movingWindow && IsWeChatMainWindow(foreground))
+                SampleDiscoverPage(foreground);
+
+            if (confirmedWindow != IntPtr.Zero && confirmedWindow != Native.GetForegroundWindow())
+            {
+                Rectangle currentFrame;
+                // A foreground app may cover the markers. Keep the last confirmed layout while it still fits.
+                if (!Native.TryGetVisibleFrame(confirmedWindow, out currentFrame) || currentFrame != confirmedFrame)
+                    ForgetPage();
+            }
+
+            if (confirmedWindow == IntPtr.Zero || confirmedWindow == movingWindow)
+            {
+                if (overlay != null)
+                    overlay.HideCover();
+                return;
+            }
+
+            if (overlay == null || overlay.OwnerWindow != confirmedWindow)
+            {
+                if (overlay != null)
+                    overlay.Dispose();
+                overlay = new Overlay(confirmedWindow);
+            }
+            overlay.UpdateCover(selected, confirmedRows, confirmedBackground);
+        }
+
+        private void SampleDiscoverPage(IntPtr window)
+        {
+            if (recognitionWindow != window)
+            {
+                recognitionWindow = window;
+                discover.Reset();
+                ForgetPage();
+            }
+
+            Rectangle frame;
+            Rectangle rows = Rectangle.Empty;
+            Color background = Color.Empty;
+            bool showing = overlay != null && overlay.OwnerWindow == window && overlay.IsShowing;
+            bool located = Native.TryGetVisibleFrame(window, out frame)
+                && discover.TryLocate(window, frame, showing, out rows, out background);
+            if (window != Native.GetForegroundWindow())
+                return;
+
+            if (!located)
+            {
+                ForgetPage();
+                return;
+            }
+
+            confirmedWindow = window;
+            confirmedFrame = frame;
+            confirmedRows = rows;
+            confirmedBackground = background;
+        }
+
+        private void ForgetPage()
+        {
+            confirmedWindow = IntPtr.Zero;
+            if (overlay != null)
+                overlay.HideCover();
         }
 
         private void OnWindowEvent(IntPtr hook, uint type, IntPtr window, int objectId, int childId,
@@ -108,28 +174,29 @@ namespace WeChatFocus
             {
                 if (movingWindow != window)
                     movingWindow = IntPtr.Zero;
-                overlay.Hide();
                 RefreshOverlay();
                 return;
             }
 
-            if (objectId != 0 || childId != 0 || window == IntPtr.Zero || window != Native.GetForegroundWindow())
+            if (objectId != 0 || childId != 0 || window == IntPtr.Zero)
                 return;
 
-            if (type == Native.MoveStarted && IsWeChatMainWindow(window))
+            bool tracked = window == confirmedWindow || window == movingWindow;
+            if (!tracked && (window != Native.GetForegroundWindow() || !IsWeChatMainWindow(window)))
+                return;
+
+            if (type == Native.MoveStarted)
             {
                 movingWindow = window;
-                overlay.Hide();
+                ForgetPage();
             }
             else if (type == Native.MoveEnded && movingWindow == window)
             {
                 movingWindow = IntPtr.Zero;
                 RefreshOverlay();
             }
-            else if (type == Native.LocationChanged && movingWindow == IntPtr.Zero && IsWeChatMainWindow(window))
+            else if (type == Native.LocationChanged && window != movingWindow)
             {
-                // Check again after maximize, restore, or a move outside the mouse drag loop.
-                overlay.Hide();
                 RefreshOverlay();
             }
         }
@@ -147,7 +214,6 @@ namespace WeChatFocus
             lastWindow = window;
             lastProcess = process;
             isWeChat = false;
-            discover.Reset();
 
             var title = new StringBuilder(32);
             Native.GetWindowText(window, title, title.Capacity);
@@ -178,7 +244,8 @@ namespace WeChatFocus
                 tray.Dispose();
                 menu.Dispose();
                 settings.Dispose();
-                overlay.Dispose();
+                if (overlay != null)
+                    overlay.Dispose();
             }
             base.Dispose(disposing);
         }

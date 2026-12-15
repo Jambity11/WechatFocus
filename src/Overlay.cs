@@ -8,17 +8,18 @@ namespace WeChatFocus
     {
         private DiscoverRows visibleRows;
         private Size regionSize;
+        internal IntPtr OwnerWindow { get; private set; }
 
-        internal Overlay()
+        internal Overlay(IntPtr ownerWindow)
         {
+            OwnerWindow = ownerWindow;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.Manual;
-            TopMost = true;
         }
 
-        protected override bool ShowWithoutActivation { get { return true; } }
+        internal bool IsShowing { get { return IsHandleCreated && Native.IsWindowVisible(Handle); } }
 
         protected override CreateParams CreateParams
         {
@@ -26,6 +27,7 @@ namespace WeChatFocus
             {
                 var style = base.CreateParams;
                 style.ExStyle |= 0x08000000 | 0x00000080; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+                style.Parent = OwnerWindow; // For a top-level window this creates an owner, not a child.
                 return style;
             }
         }
@@ -52,12 +54,27 @@ namespace WeChatFocus
 
             if (BackColor != fill)
                 BackColor = fill;
-            if (!Visible || Bounds != bounds)
-            {
-                Native.SetWindowPos(Handle, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0010);
-                if (!Visible)
-                    Show();
-            }
+
+            IntPtr handle = Handle;
+            IntPtr aboveOwner = Native.GetWindow(OwnerWindow, Native.PreviousWindow);
+            bool showing = IsShowing;
+            // Stay directly above WeChat and behind any other window that covers it.
+            if (showing && Bounds == bounds && aboveOwner == handle)
+                return;
+
+            uint flags = Native.NoActivate | Native.NoOwnerZOrder;
+            if (aboveOwner == handle)
+                flags |= Native.NoZOrder;
+            if (!showing)
+                flags |= Native.ShowWindow;
+            Native.SetWindowPos(handle, aboveOwner, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags);
+        }
+
+        internal void HideCover()
+        {
+            if (IsShowing)
+                Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0,
+                    Native.NoSize | Native.NoMove | Native.NoZOrder | Native.NoActivate | Native.HideWindow);
         }
     }
 }
